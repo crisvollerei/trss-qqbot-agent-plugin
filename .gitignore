@@ -1,0 +1,8 @@
+node_modules/
+*.tgz
+config.local.json
+account.local.json
+qqbot-bind.png
+.runtime/
+*.zip
+*.tmp

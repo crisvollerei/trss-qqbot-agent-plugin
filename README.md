@@ -1,0 +1,90 @@
+<h1 align="center">QQ Bot for TRSS-Yunzai</h1>
+<p align="center">用手机 QQ 扫一次码，让现有的云崽插件接上 QQ 开放平台。</p>
+<p align="center">
+  <img alt="TRSS-Yunzai 适配器" src="https://img.shields.io/badge/TRSS--Yunzai-适配器-147D76?style=flat-square">
+  <img alt="Node.js 20 及以上" src="https://img.shields.io/badge/Node.js-20%2B-427A33?style=flat-square">
+  <img alt="传输方式" src="https://img.shields.io/badge/QQ_Bot-WebSocket_%C2%B7_Webhook-296FC2?style=flat-square">
+</p>
+
+在 QQ 私聊里发一条指令，或在群里 @机器人，原有插件就能照常通过 `e.reply()` 回复。默认使用 WebSocket，家里的电脑或没有公网回调地址的服务器也可以接入。每个云崽实例可绑定一个官方机器人。
+
+## 安装与扫码
+
+在 **云崽根目录** 运行这一条命令，然后按平时的方式重启云崽。
+
+```sh
+git clone --depth 1 https://github.com/crisvollerei/trss-qqbot-agent-plugin.git plugins/trss-qqbot-agent-plugin
+```
+
+1. **找到二维码。** 第一次启动会自动安装锁定版本的依赖。等日志提示扫码后，在机器人所在机器上打开 `plugins/trss-qqbot-agent-plugin/qqbot-bind.png`。使用面板或容器部署时，也可以从文件管理器下载这张图。
+2. **用手机 QQ 扫码。** 在手机 QQ 里点「扫一扫」，扫描图片或从相册选取，按腾讯页面提示完成授权。保持云崽运行；二维码过期时，重新打开同一个文件即可看到新码。
+3. **试着聊一句。** 日志出现 `qqbot_<AppID> 已就绪` 后，私聊发送 `#QQ接入信息`。能收到机器人和当前用户的标识，就说明收发已打通。在有权限的测试群里 @机器人发送同一条指令，还能看到群标识。
+
+> **下次开机**　扫码成功后，插件会保存 `account.local.json`，移除二维码，并在当前进程直接登录。以后重启会复用同一账号。尚未绑定就重启时，会在同一路径生成新码。二维码和账号文件请只给实际绑定人使用。
+
+需要 Git、Node.js 20+ 和 npm。首次启动需要访问 npm 和腾讯服务，云崽进程需要对插件目录有写权限。依赖保存在插件自己的 `.runtime/`；使用持久化卷时，请保留账号文件。更新可在云崽根目录运行 `git -C plugins/trss-qqbot-agent-plugin pull --ff-only`，然后重启。
+
+## 已有插件能用什么
+
+| 你在 QQ 里做的事 | 云崽插件收到或调用的内容 |
+| --- | --- |
+| 私聊发指令、群内 @机器人 | `message.private.friend`、`message.group.normal`，保留真实 @ 对象 |
+| 在同一个群里同时提问 | 每次 `e.reply()` 绑定各自的原始消息，多次回复分别使用独立序号 |
+| 引用上一条回答 | 有引用索引时可用 `e.reply(text, true)`；读原文用 `e.source` 或 `e.getReply()` |
+| 发图片、语音、视频、文件 | 附件转换为消息段，出站媒体通过官方素材接口上传；格式、大小和发送权限以开放平台为准 |
+| 继续运行已有指令 | 云崽负责指令、主人权限和模型调用；Markdown、主动推送和撤回还受平台权限限制 |
+
+群里没有 @ 的发言，只有在平台向当前账号投递普通群消息时，插件才能收到。云崽的 `onlyReplyAt` 还会影响业务插件是否处理。最近记录仅包含本进程实际见过的消息，每个会话保留 64 条，最多 128 个会话。本版覆盖 QQ 私聊和 QQ 群。
+
+<details>
+<summary><strong>迁移旧机器人：主人、群白名单和记忆</strong></summary>
+
+开放平台使用 OpenID。先在自己的私聊或群聊里发 `#QQ接入信息`，把返回的 `机器人标识:当前用户标识` 加进 TRSS 的 `config/config/other.yaml` 的 `master` 列表。群白名单使用返回的群标识。私聊用户、群成员、群组各有各的标识。旧 QQ 号、群号和按旧号保存的记忆需人工核对归属。
+
+</details>
+
+<details>
+<summary><strong>手动配置、已有账号与更换绑定</strong></summary>
+
+账号信息按以下顺序读取：云崽服务进程的环境变量 `QQBOT_APP_ID`、`QQBOT_APP_SECRET`，插件目录 `config.local.json` 中的凭据，最后是扫码生成的 `account.local.json`。环境变量要成对设置。0.1.0 的配置可直接沿用。
+
+```json
+{
+  "appId": "123456789",
+  "appSecret": "替换为开放平台发放的 AppSecret"
+}
+```
+
+需要更换账号时，停止云崽，将原有账号文件移到安全位置，并检查手动配置及环境变量中是否仍有旧凭据。再次启动后打开新生成的二维码。如果日志显示鉴权失败，请先核对当前 AppSecret。一个 AppID 同时只运行一个接收端。
+
+</details>
+
+<details>
+<summary><strong>使用公网 HTTPS 回调（Webhook）</strong></summary>
+
+在插件目录的 `config.local.json` 中设置传输模式，可与手动凭据写在同一个对象里，也可配合扫码绑定使用。
+
+```json
+{
+  "transport": "webhook",
+  "webhook": { "port": 18766, "path": "/qqbot/events" }
+}
+```
+
+重启后，把公网 HTTPS 的 `/qqbot/events` 反向代理到该端口，保留原始请求体和 QQ 签名头。在开放平台填写完整回调 URL 并订阅所需消息事件。日志显示 Webhook 已就绪表示本地开始监听，最后用 QQ 发一条消息验证平台回调。
+
+</details>
+
+<details>
+<summary><strong>排查首次启动</strong></summary>
+
+- **目录里没有 PNG。** 查看云崽的 `QQBot-Agent` 日志。已配账号时会直接登录；全新安装先准备依赖；向腾讯申请二维码失败会定时重试。请确保 npm 在云崽服务的 PATH 中，插件目录可写。
+- **打开的还是过期二维码。** 关闭图片预览后重新打开，使用面板时重新下载。手机确认前请保持机器人进程在线。
+- **私聊能回，群里没反应。** 核对机器人是否获准进入该群，用 @机器人触发，同时检查云崽的白名单和冷却设置。
+- **开发验证。** 在插件目录运行 `npm ci`、`npm test`。测试使用本地网关和测试凭据。
+
+</details>
+
+## 项目依据
+
+收发、鉴权和重连使用腾讯的 [QQ Bot Node.js SDK](https://github.com/tencent-connect/qqbot-nodejs)，扫码使用 [QQBot Connector](https://www.npmjs.com/package/@tencent-connect/qqbot-connector)。接入方式参考 [DeepSeek Harness QQ Bot](https://github.com/tencent-connect/dsh-qqbot) 和 [OpenClaw QQ Bot](https://github.com/tencent-connect/openclaw-qqbot)，框架事件对接参考 [TRSS-Yunzai](https://github.com/TimeRainStarSky/Yunzai) 与 [原版 QQBot 插件](https://github.com/TimeRainStarSky/Yunzai-QQBot-Plugin)。

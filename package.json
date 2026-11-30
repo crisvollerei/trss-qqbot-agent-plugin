@@ -1,0 +1,29 @@
+{
+  "name": "trss-qqbot-agent-plugin",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "TRSS-Yunzai 的 QQ 开放平台适配器",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "bind": "node tools/bind.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@tencent-connect/qqbot-connector": "1.2.0",
+    "@tencent-connect/qqbot-nodejs": "1.0.6",
+    "qrcode": "1.5.4"
+  },
+  "devDependencies": {
+    "ws": "8.23.1"
+  },
+  "files": [
+    "index.js",
+    "lib",
+    "tools",
+    "tests",
+    "README.md"
+  ]
+}
