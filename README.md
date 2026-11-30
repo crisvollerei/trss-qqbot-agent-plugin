@@ -31,6 +31,7 @@ git clone --depth 1 https://github.com/crisvollerei/trss-qqbot-agent-plugin.git 
 | 私聊发指令、群内 @机器人 | `message.private.friend`、`message.group.normal`，保留真实 @ 对象 |
 | 在同一个群里同时提问 | 每次 `e.reply()` 绑定各自的原始消息，多次回复分别使用独立序号 |
 | 引用上一条回答 | 有引用索引时可用 `e.reply(text, true)`；读原文用 `e.source` 或 `e.getReply()` |
+| 收到带按钮的绑定提示或菜单 | 公共输入按钮会列出可复制的指令，链接按钮会列出网址，和原文一并发送。需要回调或受限的按钮仅显示操作名称。 |
 | 发图片、语音、视频、文件 | 附件转换为消息段，出站媒体通过官方素材接口上传；格式、大小和发送权限以开放平台为准 |
 | 继续运行已有指令 | 云崽负责指令、主人权限和模型调用；Markdown、主动推送和撤回还受平台权限限制 |
 

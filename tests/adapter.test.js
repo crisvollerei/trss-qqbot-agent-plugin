@@ -56,6 +56,21 @@ test('去重、自身回声和不支持的事件不会进入云崽', () => {
   assert.equal(events.length, 72)
 })
 
+test('按钮菜单保留行顺序和正文，只展开公开指令与链接', async () => {
+  const { receive, events, calls } = fixture()
+  receive()
+  const menu = { type: 'button', data: [
+    [{ text: '绑定', input: '#绑定uid' }, { text: '说明', link: 'https://example.org/help' }],
+    [{ text: '确认', callback: 'private-token' }, { text: '管理', input: '#internal', permission: 'admin' }],
+    [null, {}],
+  ] }
+  await events[0].reply([menu, '请选择', { type: 'button', data: [] }])
+  assert.equal(calls[0].content, '绑定：#绑定uid\n说明：https://example.org/help\n确认（需交互按钮）\n管理（需交互按钮）\n请选择')
+  await events[0].reply(['附件', { type: 'image', file: Buffer.from('png') }, menu])
+  assert.deepEqual(calls.slice(1).map(call => call.media ? 'media' : call.content.trimEnd()),
+    ['附件', 'media', '绑定：#绑定uid\n说明：https://example.org/help\n确认（需交互按钮）\n管理（需交互按钮）'])
+})
+
 test('附件、节点、Markdown、混合消息发送顺序与部分失败回执', async () => {
   const { receive, events, calls, uploads } = fixture()
   receive({ attachments: [{ url: '//cdn.example/image', content_type: 'image/png' }] })

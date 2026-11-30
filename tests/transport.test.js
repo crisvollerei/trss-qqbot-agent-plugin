@@ -108,13 +108,24 @@ test('真实 SDK 的 Webhook 地址验证、签名、私聊回复和重复投递
   assert.ok(verify(null, Buffer.from(ts + 'hello'), createPublicKey(key), Buffer.from(challenge.signature, 'hex')))
   let delivered = 0
   host.on('message.private.friend', () => delivered++)
-  const body = JSON.stringify({ op: 0, t: 'C2C_MESSAGE_CREATE', d: { id: 'c1', author: { user_openid: 'u1' }, content: '私聊' } })
+  const body = JSON.stringify({ op: 0, t: 'C2C_MESSAGE_CREATE', d: { id: 'c1', author: { user_openid: 'u1' }, content: '#更新面板' } })
   assert.equal((await post(body)).status, 401)
   const incoming = next(host, 'message.private.friend')
   assert.deepEqual(await (await post(body, true)).json(), { op: 12, d: 0 })
-  await (await incoming).reply('收到了')
+  const e = await incoming
+  await e.reply('收到了')
   assert.equal(requests.at(-1).path, '/v2/users/u1/messages')
   assert.deepEqual(requests.at(-1).body, { msg_id: 'c1', msg_seq: 1, msg_type: 0, content: '收到了' })
+  const button = { type: 'button', data: [[{ text: '绑定UID', input: '#绑定uid' }]] }
+  const prompts = ['请先#绑定uid', '请先发送【#绑定+你的UID】来绑定查询目标\n星铁请使用【#星铁绑定+UID】']
+  for (const [i, prompt] of prompts.entries()) {
+    const previous = requests.length
+    await e.reply([prompt, button])
+    assert.equal(requests.length, previous + 1)
+    assert.equal(requests.at(-1).path, '/v2/users/u1/messages')
+    assert.deepEqual(requests.at(-1).body, { msg_id: 'c1', msg_seq: i + 2, msg_type: 0,
+      content: `${prompt}\n绑定UID：#绑定uid\n` })
+  }
   await post(body, true)
   assert.equal(delivered, 1)
 })
