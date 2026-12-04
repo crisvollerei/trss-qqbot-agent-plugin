@@ -21,7 +21,7 @@ async function listen(server) {
   return server.address().port
 }
 
-async function setup(t, config) {
+async function setup(t, config, rejectRequest) {
   const dir = await mkdtemp(join(tmpdir(), 'qqbot-transport-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
   const requests = []
@@ -30,6 +30,12 @@ async function setup(t, config) {
     for await (const chunk of req) chunks.push(chunk)
     const body = chunks.length && JSON.parse(Buffer.concat(chunks))
     requests.push({ path: req.url, authorization: req.headers.authorization, body })
+    const rejected = rejectRequest?.(req.url, body)
+    if (rejected) {
+      res.writeHead(400, { 'content-type': 'application/json' })
+      res.end(JSON.stringify(rejected))
+      return
+    }
     let result
     if (req.url === '/app/getAppAccessToken') result = { access_token: 'mock-token', expires_in: 3600 }
     else if (req.url === '/gateway') result = { url: `ws://127.0.0.1:${server.address().port}` }
@@ -87,6 +93,22 @@ test('真实 SDK 通过 WebSocket 鉴权、群消息、素材上传、被动回�
   assert.equal(requests.at(-1).authorization, 'QQBot mock-token')
   assert.deepEqual(requests.at(-1).body, { msg_type: 7, msg_id: 'in1', msg_seq: 1,
     media: { file_info: 'uploaded' }, message_reference: { message_id: 'refInbound' } })
+  await e.reply({ type: 'button', data: [[{ text: '更新面板', callback: '*更新面板' }]] })
+  const menu = requests.at(-1).body
+  assert.equal(menu.msg_type, 2)
+  assert.equal(menu.msg_seq, 2)
+  const action = menu.keyboard.content.rows[0].buttons[0].action
+  assert.equal(action.type, 2)
+  assert.equal(action.enter, true)
+  assert.equal(action.data, '*更新面板')
+  const clicked = next(host, 'message.group.normal')
+  peer.send(JSON.stringify({ ...event, s: 3, d: { ...event.d, id: 'clicked', content: action.data } }))
+  const clickEvent = await clicked
+  assert.equal(clickEvent.message.find(segment => segment.type === 'text').text, '*更新面板')
+  assert.equal(clickEvent.user_id, e.user_id)
+  await clickEvent.reply('已进入面板命令')
+  assert.equal(requests.at(-1).body.msg_id, 'clicked')
+  assert.equal(requests.at(-1).body.msg_seq, 1)
   const reconnected = next(host, 'connect.qqbot_123')
   peer.close(1001)
   await reconnected
@@ -123,9 +145,46 @@ test('真实 SDK 的 Webhook 地址验证、签名、私聊回复和重复投递
     await e.reply([prompt, button])
     assert.equal(requests.length, previous + 1)
     assert.equal(requests.at(-1).path, '/v2/users/u1/messages')
-    assert.deepEqual(requests.at(-1).body, { msg_id: 'c1', msg_seq: i + 2, msg_type: 0,
-      content: `${prompt}\n绑定UID：#绑定uid\n` })
+    const body = requests.at(-1).body
+    assert.equal(body.msg_id, 'c1')
+    assert.equal(body.msg_seq, i + 2)
+    assert.equal(body.msg_type, 2)
+    assert.equal(body.markdown.content.replaceAll('\\#', '#').replaceAll('\\+', '+'), prompt)
+    assert.equal(body.keyboard.content.rows[0].buttons[0].action.type, 2)
+    assert.equal(body.keyboard.content.rows[0].buttons[0].action.data, '#绑定uid')
+    assert.equal(body.keyboard.content.rows[0].buttons[0].action.enter, false)
+    assert.equal(body.buttonFallback, undefined)
   }
   await post(body, true)
   assert.equal(delivered, 1)
+})
+
+test('真实 SDK 保留平台错误码，菜单按拒绝类型回退且不重复发送图片', async t => {
+  const reservation = http.createServer(), port = await listen(reservation)
+  await new Promise(resolve => reservation.close(resolve))
+  let rejectMarkdown = false
+  const { host, adapter, requests } = await setup(t, { transport: 'webhook', webhook: { port, path: '/events' } }, (url, body) => {
+    if (url.endsWith('/messages') && body.keyboard) return { code: 304057, message: 'not allowd custom keyborad' }
+    if (url.endsWith('/messages') && body.markdown && rejectMarkdown) return { code: 50056, message: '不允许发送 markdown content' }
+  })
+  const ready = next(host, 'connect.qqbot_123'); adapter.load(); await ready
+  const incoming = next(host, 'message.private.friend')
+  host.bots.qqbot_123.receive({ kind: 'c2c', messageId: 'original', author: { id: 'u1' } })
+  const e = await incoming
+  const menu = { type: 'button', data: [[{ text: '绑定UID', input: '#绑定uid' }, { text: '面板', callback: '#面板' }]] }
+  await e.reply([{ type: 'image', file: Buffer.from('png') }, menu])
+  const messages = requests.filter(req => req.path.endsWith('/messages'))
+  assert.equal(requests.filter(req => req.path.endsWith('/files')).length, 1)
+  assert.equal(messages.length, 3)
+  assert.equal(messages[0].body.media.file_info, 'uploaded')
+  assert.ok(messages[1].body.keyboard)
+  assert.equal(messages[2].body.keyboard, undefined)
+  assert.match(messages[2].body.markdown.content, /qqbot-cmd-input.*%23%E7%BB%91%E5%AE%9Auid/)
+  assert.match(messages[2].body.markdown.content, /qqbot-cmd-enter.*%23%E9%9D%A2%E6%9D%BF/)
+  assert.deepEqual(messages.map(req => req.body.msg_seq), [1, 2, 3])
+  rejectMarkdown = true
+  await e.reply(menu)
+  assert.equal(requests.at(-1).body.msg_type, 0)
+  assert.equal(requests.at(-1).body.content, '绑定UID：#绑定uid　面板：#面板')
+  assert.equal(requests.at(-1).body.msg_seq, 5)
 })

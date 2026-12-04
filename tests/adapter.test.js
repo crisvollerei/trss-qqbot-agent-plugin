@@ -56,7 +56,7 @@ test('去重、自身回声和不支持的事件不会进入云崽', () => {
   assert.equal(events.length, 72)
 })
 
-test('按钮菜单保留行顺序和正文，只展开公开指令与链接', async () => {
+test('按钮菜单以 Markdown 键盘发送，保留命令、正文、权限与附件顺序', async () => {
   const { receive, events, calls } = fixture()
   receive()
   const menu = { type: 'button', data: [
@@ -65,10 +65,91 @@ test('按钮菜单保留行顺序和正文，只展开公开指令与链接', as
     [null, {}],
   ] }
   await events[0].reply([menu, '请选择', { type: 'button', data: [] }])
-  assert.equal(calls[0].content, '绑定：#绑定uid\n说明：https://example.org/help\n确认（需交互按钮）\n管理（需交互按钮）\n请选择')
+  assert.equal(calls[0].markdown.content, '请选择操作')
+  const buttons = calls[0].keyboard.content.rows.flatMap(row => row.buttons)
+  assert.deepEqual(buttons.map(button => [button.action.type, button.action.data, button.action.enter]),
+    [[2, '#绑定uid', false], [0, 'https://example.org/help', undefined], [2, 'private-token', true], [2, '#internal', false]])
+  assert.deepEqual(buttons[3].action.permission, { type: 1 })
+  assert.equal(calls[1].content, '请选择')
+  assert.equal(calls[0].buttonFallback, undefined)
   await events[0].reply(['附件', { type: 'image', file: Buffer.from('png') }, menu])
-  assert.deepEqual(calls.slice(1).map(call => call.media ? 'media' : call.content.trimEnd()),
-    ['附件', 'media', '绑定：#绑定uid\n说明：https://example.org/help\n确认（需交互按钮）\n管理（需交互按钮）'])
+  assert.deepEqual(calls.slice(2).map(call => call.media ? 'media' : call.keyboard ? 'keyboard' : call.content),
+    ['附件', 'media', 'keyboard'])
+})
+
+test('正文和键盘同发，多个菜单以及模板正文不会丢失', async () => {
+  const { receive, events, calls } = fixture()
+  receive()
+  const menu = { type: 'button', data: [[{ text: '更新', callback: '*更新面板' }]] }
+  await events[0].reply(['请发送 #绑定uid', menu])
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].markdown.content, '请发送 \\#绑定uid')
+  assert.equal(calls[0].keyboard.content.rows[0].buttons[0].action.data, '*更新面板')
+  await events[0].reply([{ type: 'markdown', data: { custom_template_id: 'template', params: [] } }, menu, menu])
+  assert.equal(calls[1].markdown.custom_template_id, 'template')
+  assert.equal(calls[2].keyboard.content.rows.length, 1)
+  assert.equal(calls[3].keyboard.content.rows.length, 1)
+  await events[0].reply([{ type: 'at', qq: 'qqbot_123_member_alice' }, ' 请先 #绑定uid', menu])
+  assert.equal(calls[4].markdown.content, '<qqbot-at-user id="alice" /> 请先 \\#绑定uid')
+})
+
+test('明确拒绝键盘时回退可点击指令，按场景缓存且不重发附件', async () => {
+  const calls = [], events = [], uploads = []
+  const bot = new QQAccount({ em(_name, e) { events.push(e) } }, {}, { appId: '123',
+    async send(options) {
+      calls.push(options)
+      if (options.keyboard) throw Object.assign(new Error('not allowd custom keyborad'), { httpStatus: 400, bizCode: 304057 })
+      return { id: `sent${calls.length}` }
+    },
+    async uploadMedia(options) { uploads.push(options); return { file_info: 'image' } },
+  })
+  const menu = { type: 'button', data: [[{ text: '面板', callback: '*更新面板' }, { text: '管理', input: '#管理', permission: 'admin' }]] }
+  bot.receive({ kind: 'group', groupOpenid: 'g', messageId: 'in1', author: { id: 'a' } })
+  await events[0].reply([{ type: 'image', file: Buffer.from('image') }, menu])
+  assert.equal(uploads.length, 1)
+  assert.equal(calls.length, 3)
+  assert.deepEqual(calls.map(call => call.extra.msg_seq), [1, 2, 3])
+  assert.equal(calls[0].media.file_info, 'image')
+  assert.equal(calls[2].keyboard, undefined)
+  assert.match(calls[2].markdown.content, /qqbot-cmd-input/)
+  assert.doesNotMatch(calls[2].markdown.content, /qqbot-cmd-enter|%23%E7%AE%A1%E7%90%86|#管理/)
+  await events[0].reply(menu)
+  assert.equal(calls.length, 4)
+  assert.equal(calls[3].keyboard, undefined)
+  bot.receive({ kind: 'c2c', messageId: 'in2', author: { id: 'a' } })
+  await events[1].reply(menu)
+  assert.ok(calls[4].keyboard)
+  assert.match(calls[5].markdown.content, /qqbot-cmd-enter/)
+})
+
+test('Markdown 被明确拒绝才回退文本，保留所有公开 callback 命令', async () => {
+  const events = [], calls = []
+  const bot = new QQAccount({ em(_name, e) { events.push(e) } }, {}, { appId: '123',
+    async send(options) {
+      calls.push(options)
+      if (options.markdown) throw Object.assign(new Error('不允许发送 markdown content'), { httpStatus: 403, bizCode: 50056 })
+      return { id: `sent${calls.length}` }
+    },
+  })
+  bot.receive({ kind: 'c2c', messageId: 'in', author: { id: 'a' } })
+  await events[0].reply(['正文', { type: 'button', data: [[{ text: '面板', callback: '#面板' }]] }])
+  assert.equal(calls.length, 2)
+  assert.equal(calls[1].content, '正文\n面板：#面板')
+  assert.equal(calls[1].extra.msg_seq, 2)
+  assert.equal(bot.pickFriend('qqbot_123_c2c_a').getMsg('sent2').raw_message, calls[1].content)
+})
+
+test('网络错误、限流、其他错误与待审核回执不会触发按钮回退', async () => {
+  for (const [httpStatus, bizCode] of [[0, undefined], [429, 304057], [400, 123], [400, 304023], [400, 304024]]) {
+    const events = [], calls = []
+    const bot = new QQAccount({ em(_name, e) { events.push(e) } }, {}, { appId: '123', async send(options) {
+      calls.push(options)
+      throw Object.assign(new Error('failed'), { httpStatus, bizCode })
+    } })
+    bot.receive({ kind: 'c2c', messageId: 'in', author: { id: 'a' } })
+    await assert.rejects(events[0].reply({ type: 'button', data: [[{ text: '面板', callback: '#面板' }]] }), /failed/)
+    assert.equal(calls.length, 1)
+  }
 })
 
 test('附件、节点、Markdown、混合消息发送顺序与部分失败回执', async () => {
