@@ -29,6 +29,7 @@ git clone --depth 1 https://github.com/crisvollerei/trss-qqbot-agent-plugin.git 
 | 你在 QQ 里做的事 | 云崽插件收到或调用的内容 |
 | --- | --- |
 | 私聊发指令、群内 @机器人 | `message.private.friend`、`message.group.normal`，保留真实 @ 对象 |
+| 私聊绑定 UID 后去群里查询 | 同一 AppID、同一 OpenID 使用同一个用户标识，群内 @用户查询也使用该标识 |
 | 在同一个群里同时提问 | 每次 `e.reply()` 绑定各自的原始消息，多次回复分别使用独立序号 |
 | 引用上一条回答 | 有引用索引时可用 `e.reply(text, true)`；读原文用 `e.source` 或 `e.getReply()` |
 | 收到带按钮的绑定提示或菜单 | 输入按钮填入指令，云崽 `callback` 命令按钮点击后直接发送，链接按钮打开网址。菜单保留原来的行顺序，每条最多 5 行、每行最多 5 个按钮。 |
@@ -36,6 +37,21 @@ git clone --depth 1 https://github.com/crisvollerei/trss-qqbot-agent-plugin.git 
 | 继续运行已有指令 | 云崽负责指令、主人权限和模型调用；Markdown、主动推送和撤回还受平台权限限制 |
 
 群里没有 @ 的发言，只有在平台向当前账号投递普通群消息时，插件才能收到。云崽的 `onlyReplyAt` 还会影响业务插件是否处理。最近记录仅包含本进程实际见过的消息，每个会话保留 64 条，最多 128 个会话。本版覆盖 QQ 私聊和 QQ 群。
+
+官方事件包含群名片、头像和群角色时，会传给云崽的 `sender` 与 `member`。群名通过官方群资料接口在后台补充，成功缓存 5 分钟，接口暂不可用时 1 分钟后重试。完整 QQ 群成员表仍受接口能力限制，`getMemberMap()` 只包含本进程收到过消息的成员。
+
+<details>
+<summary><strong>升级到 0.2.3 后，已有 UID 怎么处理</strong></summary>
+
+同一 AppID、同一原始 OpenID 的私聊和群聊统一沿用 `qqbot_<AppID>_c2c_<OpenID>`。名称里的 `c2c` 是为了兼容旧私聊档案保留的前缀。群标识和消息回复目标仍分别按实际群会话处理。
+
+启动时会检查当前账号的旧 `member` 用户档，合并 genshin 中的原神、星铁、绝区零 UID 和 CK 账号引用。私聊档已有有效的默认 UID 优先保留，群用户档用于补齐绑定。旧用户行会保留，完成记录与合并结果在同一数据库事务内保存，后续重启会识别已完成的处理。主人配置和用户黑白名单中的旧 `member` 标识也可继续识别。
+
+如果两个旧档已经分别绑定了不同的主账号，日志会提示冲突，该用户暂时保留原来的私聊、群聊身份。核对并解除冲突的主用户绑定后，重启即可重新处理。迁移出错时日志会给出原因，修复后重启可以重试。
+
+这个规则要求 AppID 和原始 OpenID 都相同。不同 OpenID、旧 QQ 号之间需要用户明确确认归属。任意第三方插件自行保存的人物记忆、签到等数据，需要按该插件的数据结构接入身份映射。
+
+</details>
 
 <details>
 <summary><strong>按钮权限、点击行为与回退</strong></summary>
@@ -53,7 +69,11 @@ git clone --depth 1 https://github.com/crisvollerei/trss-qqbot-agent-plugin.git 
 <details>
 <summary><strong>迁移旧机器人：主人、群白名单和记忆</strong></summary>
 
-开放平台使用 OpenID。先在自己的私聊或群聊里发 `#QQ接入信息`，把返回的 `机器人标识:当前用户标识` 加进 TRSS 的 `config/config/other.yaml` 的 `master` 列表。群白名单使用返回的群标识。私聊用户、群成员、群组各有各的标识。旧 QQ 号、群号和按旧号保存的记忆需人工核对归属。
+开放平台使用 OpenID。先在自己的私聊或群聊里发 `#QQ接入信息`，把返回的 `机器人标识:当前用户标识` 加进 TRSS 的 `config/config/other.yaml` 的 `master` 列表，也可使用云崽原生的 `#设置主人` 日志验证码流程。群白名单使用返回的群标识。
+
+旧 QQ 入口仍可用时，可用 genshin 原生的双入口确认流程关联旧 UID/CK 档案。先在旧 QQ 入口发送 `#绑定用户`，把提示的绑定命令发到官方入口，再回到旧 QQ 入口发送接受绑定的验证命令。以原数字 QQ 号作为主用户。该流程共享 genshin 的 UID/CK 查询档案，其他插件的权限与记忆需要各自接入身份映射。
+
+旧群号和按旧号保存的记忆需人工核对归属。多个机器人同时在一个群里运行时，各入口都可能收到并处理相同指令，触发范围由各自的云崽配置决定。
 
 </details>
 
@@ -101,4 +121,4 @@ git clone --depth 1 https://github.com/crisvollerei/trss-qqbot-agent-plugin.git 
 
 ## 项目依据
 
-收发、鉴权和重连使用腾讯的 [QQ Bot Node.js SDK](https://github.com/tencent-connect/qqbot-nodejs)，扫码使用 [QQBot Connector](https://www.npmjs.com/package/@tencent-connect/qqbot-connector)。接入方式参考 [DeepSeek Harness QQ Bot](https://github.com/tencent-connect/dsh-qqbot) 和 [OpenClaw QQ Bot](https://github.com/tencent-connect/openclaw-qqbot)，框架事件对接参考 [TRSS-Yunzai](https://github.com/TimeRainStarSky/Yunzai) 与 [原版 QQBot 插件](https://github.com/TimeRainStarSky/Yunzai-QQBot-Plugin)。
+收发、鉴权和重连使用腾讯的 [QQ Bot Node.js SDK](https://github.com/tencent-connect/qqbot-nodejs)，扫码使用 [QQBot Connector](https://www.npmjs.com/package/@tencent-connect/qqbot-connector)。接入方式参考 [DeepSeek Harness QQ Bot](https://github.com/tencent-connect/dsh-qqbot) 和 [OpenClaw QQ Bot](https://github.com/tencent-connect/openclaw-qqbot)，框架事件对接参考 [TRSS-Yunzai](https://github.com/TimeRainStarSky/Yunzai)。统一用户标识与资料字段参考 [原版 QQBot 插件](https://github.com/TimeRainStarSky/Yunzai-QQBot-Plugin) 和 [dndss 维护版](https://github.com/dndss/Yunzai-QQBot-Plugin)。

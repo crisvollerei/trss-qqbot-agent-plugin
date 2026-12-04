@@ -17,20 +17,47 @@ function fixture() {
   return { bot, receive, events, calls, uploads }
 }
 
-test('同一群的回复始终绑定触发消息，并识别 @ 与不同作用域的 ID', async () => {
+test('同一用户跨私聊和群聊共用标识，回复仍绑定原始会话与消息', async () => {
   const { receive, calls, events, bot } = fixture()
   receive({ content: '<@botUid> #测试 <@userUid>', mentions: [{ id: 'botUid', is_you: true }, { id: 'userUid', member_openid: 'bob' }] })
   receive({ messageId: 'in2', msgIdx: 'idx2', rawEventType: 'GROUP_MESSAGE_CREATE' })
-  assert.deepEqual(events[0].message.filter(m => m.type === 'at').map(m => m.qq), [bot.uin, 'qqbot_123_member_bob'])
+  assert.deepEqual(events[0].message.filter(m => m.type === 'at').map(m => m.qq), [bot.uin, 'qqbot_123_c2c_bob'])
   assert.equal(events[1].message.some(m => m.type === 'at'), false)
   await Promise.all([events[1].reply([{ type: 'reply', id: 'in2' }, 'second']), events[0].group.sendMsg('first'), events[0].reply('another')])
   assert.deepEqual(calls.map(c => [c.target.msgId, c.extra.msg_seq]), [['in2', 1], ['in1', 1], ['in1', 2]])
   assert.deepEqual(calls[0].messageReference, { message_id: 'idx2' })
-  await assert.rejects(bot.pickFriend(events[0].user_id).sendMsg('test'), /c2c OpenID/)
+  await bot.pickFriend('qqbot_123_member_alice').sendMsg('test')
+  assert.equal(calls.at(-1).target.targetId, 'alice')
+  assert.equal(calls.at(-1).target.scope, 'c2c')
   receive({ kind: 'c2c', rawEventType: 'C2C_MESSAGE_CREATE' })
   await events[2].friend.sendMsg('private')
   assert.equal(calls.at(-1).target.scope, 'c2c')
-  assert.notEqual(events[2].user_id, events[0].user_id)
+  assert.equal(events[2].user_id, events[0].user_id)
+  assert.equal(events[0].group.pickMember('qqbot_123_member_alice').user_id, events[2].user_id)
+  assert.equal(events[0].group.getChatHistory().some(message => message.raw_message === 'private'), false)
+  assert.equal(events[2].friend.getChatHistory().some(message => message.raw_message === 'first'), false)
+  await assert.rejects(bot.pickFriend('qqbot_999_c2c_alice').sendMsg('test'), /OpenID/)
+  await assert.rejects(bot.pickFriend('qqbot_123_group_chat').sendMsg('test'), /OpenID/)
+})
+
+test('既有绑定冲突保留原场景标识，普通用户和按钮授权兼容旧标识', async () => {
+  const events = [], calls = []
+  let prepared = 0
+  const bot = new QQAccount({ em(_name, event) { assert.ok(prepared); events.push(event) } }, {}, {
+    appId: '123', async send(options) { calls.push(options); return { id: `sent${calls.length}` } },
+  }, { blockedOpenids: new Set(['conflict']), prepareEvent() { prepared++ } })
+  for (const kind of ['group', 'c2c']) {
+    bot.receive({ kind, groupOpenid: 'chat', messageId: 'one', author: { id: 'conflict' } })
+  }
+  assert.equal(events[0].user_id, 'qqbot_123_member_conflict')
+  assert.equal(events[1].user_id, 'qqbot_123_c2c_conflict')
+  assert.equal(bot.pickFriend(events[0].user_id).user_id, events[0].user_id)
+  await assert.rejects(bot.pickFriend(events[0].user_id).sendMsg('private'), /c2c OpenID/)
+  await events[0].reply('group')
+  assert.equal(calls[0].target.scope, 'group')
+  bot.receive({ kind: 'c2c', messageId: 'two', author: { id: 'alice' } })
+  await events[2].reply({ type: 'button', data: [[{ text: '绑定', input: '#绑定uid', permission: ['qqbot_123_member_alice'] }]] })
+  assert.deepEqual(calls.at(-1).keyboard.content.rows[0].buttons[0].action.permission, { type: 2 })
 })
 
 test('引用按会话查询，支持出站回执与 QQ 随事件提供的原文', async () => {
