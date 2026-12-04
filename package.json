@@ -1,6 +1,6 @@
 {
   "name": "trss-qqbot-agent-plugin",
-  "version": "0.2.3",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "description": "TRSS-Yunzai 的 QQ 开放平台适配器",

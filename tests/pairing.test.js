@@ -9,10 +9,11 @@ import QRCode from 'qrcode'
 import { scanAccount } from '../lib/pairing.js'
 import { createAdapter } from '../lib/adapter.js'
 import { readConfig, saveBinding } from '../lib/config.js'
+import { IdentityStore } from '../lib/identity-store.js'
 
 async function fixture(t) {
   const dir = await mkdtemp(join(tmpdir(), 'qqbot-pair-'))
-  t.after(() => rm(dir, { recursive: true, force: true }))
+  const identities = await IdentityStore.open(join(dir, 'identity.json'))
   const file = join(dir, 'qr.png'), configFile = join(dir, 'config.local.json'), binding = join(dir, 'account.local.json')
   const events = new EventEmitter()
   const host = Object.assign(events, { bots: {}, uin: [], makeLog: (level, text) => events.emit(level, text), em: (...args) => events.emit(...args) })
@@ -24,9 +25,14 @@ async function fixture(t) {
   } })
   const scan = options => scanAccount({ ...options, dependencies })
   const adapter = createAdapter(host, { file, config: () => readConfig({}, configFile), persist: a => saveBinding(a, binding), scan,
+    identities: () => identities,
     createClient: options => Object.assign(new EventEmitter(), { appId: options.appId,
       async start(signal) { this.emit('ready', {}); await once(signal, 'abort') }, stop() {} }) })
-  t.after(() => adapter.stop())
+  t.after(async () => {
+    try { await adapter.stop() } finally {
+      try { await identities.close() } finally { await rm(dir, { recursive: true, force: true }) }
+    }
+  })
   const next = name => once(events, name, { signal: AbortSignal.timeout(3000) })
   return { adapter, next, file, configFile, binding, get cb() { return callbacks }, get scans() { return scans } }
 }

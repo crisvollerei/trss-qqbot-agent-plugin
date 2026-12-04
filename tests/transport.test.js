@@ -9,6 +9,7 @@ import { createPrivateKey, createPublicKey, sign, verify } from 'node:crypto'
 import { WebSocketServer } from 'ws'
 import { QQBot } from '@tencent-connect/qqbot-nodejs'
 import { createAdapter } from '../lib/adapter.js'
+import { IdentityStore } from '../lib/identity-store.js'
 
 const secret = '12345678901234567890123456789012'
 const event = { op: 0, s: 2, t: 'GROUP_AT_MESSAGE_CREATE', d: { id: 'in1', group_openid: 'chat',
@@ -23,7 +24,7 @@ async function listen(server) {
 
 async function setup(t, config, rejectRequest) {
   const dir = await mkdtemp(join(tmpdir(), 'qqbot-transport-'))
-  t.after(() => rm(dir, { recursive: true, force: true }))
+  const identities = await IdentityStore.open(join(dir, 'identity.json'))
   const requests = []
   const server = http.createServer(async (req, res) => {
     const chunks = []
@@ -47,13 +48,22 @@ async function setup(t, config, rejectRequest) {
   const port = await listen(server)
   const host = Object.assign(new EventEmitter(), { bots: {}, uin: [], makeLog() {}, em(name, e) { this.emit(name, e) } })
   const adapter = createAdapter(host, { file: join(dir, 'qqbot-bind.png'), config: async () => ({ appId: '123', appSecret: secret, ...config }),
+    identities: () => identities,
     createClient(options) {
       assert.equal(options.baseUrl, 'https://api.bot.qq.com')
       assert.equal(options.tokenBaseUrl, 'https://api.bot.qq.com')
       const url = `http://127.0.0.1:${port}`
       return new QQBot({ ...options, baseUrl: url, tokenBaseUrl: url })
     } })
-  t.after(async () => { await adapter.stop(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)) })
+  t.after(async () => {
+    try { await adapter.stop() } finally {
+      try { await identities.close() } finally {
+        server.closeAllConnections()
+        await new Promise(resolve => server.close(resolve))
+        await rm(dir, { recursive: true, force: true })
+      }
+    }
+  })
   return { host, adapter, requests, server }
 }
 

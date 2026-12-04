@@ -2,6 +2,7 @@ node_modules/
 *.tgz
 config.local.json
 account.local.json
+identity.local.json
 qqbot-bind.png
 .runtime/
 *.zip
