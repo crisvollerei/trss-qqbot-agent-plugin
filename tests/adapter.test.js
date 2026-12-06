@@ -83,6 +83,17 @@ test('去重、自身回声和不支持的事件不会进入云崽', () => {
   assert.equal(events.length, 72)
 })
 
+test('官方群接入指令先记收件再交给云崽，重复事件和普通群聊不额外记录', () => {
+  const steps = []
+  const bot = new QQAccount({ makeLog(_level, text) { steps.push(text) }, em() { steps.push('dispatch') } }, {}, { appId: '123' })
+  const msg = { kind: 'group', groupOpenid: 'sample', author: { id: 'alice' }, messageId: 'one',
+    content: '<@123> #QQ接入信息', rawEventType: 'GROUP_AT_MESSAGE_CREATE' }
+  bot.receive(msg)
+  bot.receive(msg)
+  bot.receive({ ...msg, messageId: 'two', content: '#其他命令' })
+  assert.deepEqual(steps, ['官方入口收到 #QQ接入信息（群 qqbot_123_group_sample）', 'dispatch', 'dispatch'])
+})
+
 test('按钮菜单以 Markdown 键盘发送，保留命令、正文、权限与附件顺序', async () => {
   const { receive, events, calls } = fixture()
   receive()
